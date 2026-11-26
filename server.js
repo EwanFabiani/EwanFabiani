@@ -1,16 +1,19 @@
 import { createServer } from "node:http";
-import { readdir, readFile } from "node:fs/promises";
+import { readdir, readFile, stat } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { marked } from "marked";
+import markedKatex from "marked-katex-extension";
 import sanitizeHtml from "sanitize-html";
 
 const root = path.dirname(fileURLToPath(import.meta.url));
 const isDevelopment =
   process.argv.includes("--dev") || process.env.NODE_ENV === "development";
 const blogDirectory = path.join(root, "blog");
+const katexDirectory = path.join(root, "node_modules", "katex", "dist");
 const papersDirectory = path.join(root, "papers");
 const projectsDirectory = path.join(root, "projects");
+const staticDirectory = path.join(root, "static");
 const canonicalOrigin = "https://ewanfabiani.com";
 const siteDescription =
   "Ewan Fabiani's personal website featuring software projects, technical writing, and developer experiences.";
@@ -32,9 +35,18 @@ const staticFiles = new Map([
 ]);
 const mimeTypes = {
   ".css": "text/css; charset=utf-8",
+  ".gif": "image/gif",
   ".html": "text/html; charset=utf-8",
+  ".ico": "image/x-icon",
+  ".jpeg": "image/jpeg",
+  ".jpg": "image/jpeg",
   ".js": "text/javascript; charset=utf-8",
+  ".png": "image/png",
+  ".svg": "image/svg+xml",
   ".txt": "text/plain; charset=utf-8",
+  ".ttf": "font/ttf",
+  ".webp": "image/webp",
+  ".woff": "font/woff",
   ".woff2": "font/woff2",
 };
 const trackingScript = `    <script
@@ -42,6 +54,65 @@ const trackingScript = `    <script
       src="https://tracking.ewanfabiani.com/script.js"
       data-website-id="5664f9a9-0120-4e26-875c-c4cad0a2e5a4"
     ></script>`;
+
+marked.use(markedKatex({ nonStandard: true, throwOnError: false }));
+
+const katexMathTags = [
+  "annotation",
+  "math",
+  "menclose",
+  "mfrac",
+  "mi",
+  "mmultiscripts",
+  "mn",
+  "mo",
+  "mover",
+  "mpadded",
+  "mprescripts",
+  "mroot",
+  "mrow",
+  "ms",
+  "mspace",
+  "msqrt",
+  "mstyle",
+  "msub",
+  "msup",
+  "msubsup",
+  "mtable",
+  "mtd",
+  "mtext",
+  "mtr",
+  "munder",
+  "munderover",
+  "none",
+  "semantics",
+  "path",
+  "svg",
+];
+const sanitizedHtmlOptions = {
+  allowedTags: [...sanitizeHtml.defaults.allowedTags, "img", ...katexMathTags],
+  allowedAttributes: {
+    ...sanitizeHtml.defaults.allowedAttributes,
+    "*": [
+      ...(sanitizeHtml.defaults.allowedAttributes["*"] ?? []),
+      "aria-hidden",
+      "class",
+      "style",
+    ],
+    annotation: ["encoding"],
+    math: ["display", "xmlns"],
+    path: ["d"],
+    svg: [
+      "height",
+      "preserveAspectRatio",
+      "preserveaspectratio",
+      "viewBox",
+      "viewbox",
+      "width",
+      "xmlns",
+    ],
+  },
+};
 
 function getCurrentMonthYear() {
   return new Intl.DateTimeFormat("en-US", {
@@ -88,17 +159,34 @@ function escapeHtml(value) {
   });
 }
 
+// Fills __PLACEHOLDER__ tokens in a single pass. Using a replacer function
+// means `$` sequences in values are inserted literally, and inserted values
+// are never rescanned for further placeholders.
+function fillTemplate(template, values) {
+  return template.replace(/__([A-Z]+(?:_[A-Z]+)*)__/g, (match, key) =>
+    Object.hasOwn(values, key) ? values[key] : match,
+  );
+}
+
+function safeDecodeURIComponent(value) {
+  try {
+    return decodeURIComponent(value);
+  } catch {
+    return null;
+  }
+}
+
+function sanitizeMarkdownHtml(html) {
+  return sanitizeHtml(html, sanitizedHtmlOptions);
+}
+
 function renderRecentPosts(posts) {
-  const recentPosts = posts.slice(0, 5);
+  const recentPosts = posts.slice(0, 4);
   const items = recentPosts.map((post) => {
     const date = post.date ? `${escapeHtml(post.date)} ` : "";
     const href = `/blog/${encodeURIComponent(post.slug)}/`;
     return `<li>${date}<a href="${escapeHtml(href)}">${escapeHtml(post.title)}</a></li>`;
   });
-
-  if (recentPosts.length < 5) {
-    items.push("<li>Cookin' up more posts. Soon (maybe)...</li>");
-  }
 
   return items.join("\n        ");
 }
@@ -218,7 +306,10 @@ function renderRss(posts) {
       const dateMarkup = publishedDate
         ? `\n      <pubDate>${escapeXml(publishedDate)}</pubDate>`
         : "";
-      const content = post.html.replace(/\]\]>/g, "]]]]><![CDATA[>");
+      // Feed readers can't resolve root-relative URLs, so make them absolute.
+      const content = post.html
+        .replace(/\b(src|href)="\/(?!\/)/g, `$1="${canonicalOrigin}/`)
+        .replace(/\]\]>/g, "]]]]><![CDATA[>");
 
       return `    <item>
         <title>${escapeXml(post.title)}</title>
@@ -247,10 +338,9 @@ async function serveNotFound(response) {
     const template = await readFile(path.join(root, "404.html"), "utf8");
     const message =
       notFoundMessages[Math.floor(Math.random() * notFoundMessages.length)];
-    const body = template.replace(
-      "__NOT_FOUND_MESSAGE__",
-      escapeHtml(message),
-    );
+    const body = fillTemplate(template, {
+      NOT_FOUND_MESSAGE: escapeHtml(message),
+    });
     response.writeHead(404, {
       "Content-Type": mimeTypes[".html"],
       "X-Content-Type-Options": "nosniff",
@@ -266,7 +356,7 @@ async function serveNotFound(response) {
 function getFrontmatter(markdown) {
   const match = markdown.match(/^---\r?\n([\s\S]*?)\r?\n---\r?\n?/);
   if (!match) {
-    return { markdown, title: undefined, date: undefined, links: [] };
+    return { markdown, title: undefined, date: undefined, draft: false, links: [] };
   }
 
   const field = (name) =>
@@ -284,8 +374,20 @@ function getFrontmatter(markdown) {
     title: field("title"),
     date: field("date"),
     description: field("description"),
+    draft: field("draft")?.trim().toLowerCase() === "true",
     links,
   };
+}
+
+// Drafts are hidden everywhere in production (listings, sitemap, RSS and
+// direct URLs) and shown with a [DRAFT] marker in development.
+function applyDraftVisibility(entries) {
+  if (!isDevelopment) {
+    return entries.filter((entry) => !entry.draft);
+  }
+  return entries.map((entry) =>
+    entry.draft ? { ...entry, title: `[DRAFT] ${entry.title}` } : entry,
+  );
 }
 
 async function getProjects() {
@@ -297,13 +399,14 @@ async function getProjects() {
   const projects = await Promise.all(
     filenames.map(async (filename) => {
       const source = await readFile(path.join(projectsDirectory, filename), "utf8");
-      const { markdown, title, description, date, links } = getFrontmatter(source);
+      const { markdown, title, description, date, draft, links } =
+        getFrontmatter(source);
       const heading = markdown.match(/^\s*#\s+(.+)\s*(?:\r?\n|$)/);
       const projectTitle = title ?? heading?.[1] ?? filename.slice(0, -3);
       const content = heading?.[1] === projectTitle
         ? markdown.slice(heading[0].length).trimStart()
         : markdown;
-      const html = sanitizeHtml(await marked.parse(content));
+      const html = sanitizeMarkdownHtml(await marked.parse(content));
       const excerptText = sanitizeHtml(html, { allowedTags: [], allowedAttributes: {} })
         .replace(/\s+/g, " ")
         .trim();
@@ -318,13 +421,16 @@ async function getProjects() {
           (excerptText.length > 200
             ? `${excerptText.slice(0, 197).trimEnd()}...`
             : excerptText),
+        draft,
         links,
         html,
       };
     }),
   );
 
-  return projects.sort((left, right) => left.title.localeCompare(right.title));
+  return applyDraftVisibility(
+    projects.sort((left, right) => left.title.localeCompare(right.title)),
+  );
 }
 
 async function getPosts() {
@@ -336,14 +442,14 @@ async function getPosts() {
   const posts = await Promise.all(
     filenames.map(async (filename) => {
       const source = await readFile(path.join(blogDirectory, filename), "utf8");
-      const { markdown, title, date } = getFrontmatter(source);
+      const { markdown, title, date, draft } = getFrontmatter(source);
       const heading = markdown.match(/^\s*#\s+(.+)\s*(?:\r?\n|$)/);
       const postTitle = title ?? heading?.[1] ?? filename.slice(0, -3);
       const postMarkdown =
         heading?.[1] === postTitle
           ? markdown.slice(heading[0].length).trimStart()
           : markdown;
-      const html = sanitizeHtml(await marked.parse(postMarkdown));
+      const html = sanitizeMarkdownHtml(await marked.parse(postMarkdown));
       const excerptText = sanitizeHtml(html, { allowedTags: [], allowedAttributes: {} })
         .replace(/\s+/g, " ")
         .trim();
@@ -356,22 +462,29 @@ async function getPosts() {
           excerptText.length > 200
             ? `${excerptText.slice(0, 197).trimEnd()}...`
             : excerptText,
+        draft,
         html,
       };
     }),
   );
 
-  return posts.sort(
-    (left, right) =>
-      right.date.localeCompare(left.date) || left.title.localeCompare(right.title),
+  return applyDraftVisibility(
+    posts.sort(
+      (left, right) =>
+        right.date.localeCompare(left.date) || left.title.localeCompare(right.title),
+    ),
   );
 }
 
 const server = createServer(async (request, response) => {
   const url = new URL(request.url, "http://localhost");
 
-  if (request.method !== "GET") {
-    response.writeHead(405, { Allow: "GET" });
+  // Node omits the body automatically for HEAD responses.
+  if (request.method !== "GET" && request.method !== "HEAD") {
+    response.writeHead(405, {
+      Allow: "GET, HEAD",
+      "Content-Type": "text/plain; charset=utf-8",
+    });
     response.end("Method not allowed");
     return;
   }
@@ -420,6 +533,100 @@ const server = createServer(async (request, response) => {
     return;
   }
 
+  if (url.pathname === "/static") {
+    response.writeHead(301, { Location: `/static/${url.search}` });
+    response.end();
+    return;
+  }
+
+  if (url.pathname.startsWith("/static/")) {
+    const relativePath = safeDecodeURIComponent(
+      url.pathname.slice("/static/".length),
+    );
+    if (relativePath === null) {
+      await serveNotFound(response);
+      return;
+    }
+
+    const filePath = path.resolve(staticDirectory, relativePath);
+    const relativeFilePath = path.relative(staticDirectory, filePath);
+    if (
+      !relativeFilePath ||
+      relativeFilePath === ".." ||
+      relativeFilePath.startsWith(`..${path.sep}`) ||
+      path.isAbsolute(relativeFilePath) ||
+      relativeFilePath.split(path.sep).some((segment) => segment.startsWith("."))
+    ) {
+      await serveNotFound(response);
+      return;
+    }
+
+    try {
+      const fileInfo = await stat(filePath);
+      if (!fileInfo.isFile()) {
+        await serveNotFound(response);
+        return;
+      }
+
+      const body = await readFile(filePath);
+      response.writeHead(200, {
+        "Content-Type":
+          mimeTypes[path.extname(filePath).toLowerCase()] ??
+          "application/octet-stream",
+        "X-Content-Type-Options": "nosniff",
+      });
+      response.end(body);
+    } catch (error) {
+      if (error.code === "ENOENT") {
+        await serveNotFound(response);
+        return;
+      }
+      console.error(`Failed to serve static asset ${url.pathname}:`, error);
+      response.writeHead(500, { "Content-Type": "text/plain; charset=utf-8" });
+      response.end("Unable to load static asset.");
+    }
+    return;
+  }
+
+  if (url.pathname === "/katex.min.css") {
+    try {
+      const css = await readFile(path.join(katexDirectory, "katex.min.css"), "utf8");
+      response.writeHead(200, {
+        "Content-Type": mimeTypes[".css"],
+        "X-Content-Type-Options": "nosniff",
+      });
+      response.end(css.replaceAll("url(fonts/", "url(/katex-fonts/"));
+    } catch (error) {
+      console.error("Failed to serve KaTeX stylesheet:", error);
+      response.writeHead(500, { "Content-Type": "text/plain; charset=utf-8" });
+      response.end("Unable to load KaTeX stylesheet.");
+    }
+    return;
+  }
+
+  if (url.pathname.startsWith("/katex-fonts/")) {
+    const filename = path.basename(url.pathname);
+    const filePath = path.join(katexDirectory, "fonts", filename);
+    if (filename !== url.pathname.slice("/katex-fonts/".length)) {
+      await serveNotFound(response);
+      return;
+    }
+
+    try {
+      const body = await readFile(filePath);
+      response.writeHead(200, {
+        "Content-Type": mimeTypes[path.extname(filePath)] ?? "application/octet-stream",
+        "Cache-Control": "public, max-age=31536000, immutable",
+        "X-Content-Type-Options": "nosniff",
+      });
+      response.end(body);
+    } catch (error) {
+      console.error(`Failed to serve ${url.pathname}:`, error);
+      await serveNotFound(response);
+    }
+    return;
+  }
+
   if (url.pathname === "/" || url.pathname === "/index.html") {
     try {
       const [template, posts, projects] = await Promise.all([
@@ -427,10 +634,11 @@ const server = createServer(async (request, response) => {
         getPosts(),
         getProjects(),
       ]);
-      const body = template
-        .replace("__RECENT_POSTS__", renderRecentPosts(posts))
-        .replace("__FEATURED_PROJECTS__", renderFeaturedProjects(projects))
-        .replace("__CURRENT_MONTH_YEAR__", getCurrentMonthYear());
+      const body = fillTemplate(template, {
+        RECENT_POSTS: renderRecentPosts(posts),
+        FEATURED_PROJECTS: renderFeaturedProjects(projects),
+        CURRENT_MONTH_YEAR: getCurrentMonthYear(),
+      });
       response.writeHead(200, {
         "Content-Type": mimeTypes[".html"],
         "X-Content-Type-Options": "nosniff",
@@ -487,7 +695,7 @@ const server = createServer(async (request, response) => {
         readFile(path.join(projectsDirectory, "index.html"), "utf8"),
         getProjects(),
       ]);
-      const body = template.replace("__PROJECTS__", renderProjects(projects));
+      const body = fillTemplate(template, { PROJECTS: renderProjects(projects) });
       response.writeHead(200, {
         "Content-Type": mimeTypes[".html"],
         "X-Content-Type-Options": "nosniff",
@@ -504,7 +712,11 @@ const server = createServer(async (request, response) => {
   const projectPageMatch = url.pathname.match(/^\/projects\/([^/]+)\/?$/);
   if (projectPageMatch) {
     try {
-      const slug = decodeURIComponent(projectPageMatch[1]);
+      const slug = safeDecodeURIComponent(projectPageMatch[1]);
+      if (slug === null) {
+        await serveNotFound(response);
+        return;
+      }
       if (!url.pathname.endsWith("/")) {
         response.writeHead(301, {
           Location: `/projects/${encodeURIComponent(slug)}/${url.search}`,
@@ -523,14 +735,14 @@ const server = createServer(async (request, response) => {
       const publishedMeta = project.date
         ? `<meta property="article:published_time" content="${escapeHtml(project.date)}" />`
         : "";
-      const body = template
-        .replaceAll("__CANONICAL_URL__", `${canonicalOrigin}/projects/${encodeURIComponent(slug)}/`)
-        .replaceAll("__SITE_DESCRIPTION__", escapeHtml(siteDescription))
-        .replaceAll("__PROJECT_TITLE__", escapeHtml(project.title))
-        .replaceAll("__PROJECT_DESCRIPTION__", escapeHtml(project.description))
-        .replace("__PROJECT_PUBLISHED_META__", publishedMeta)
-        .replace("__PROJECT_LINKS__", renderProjectLinks(project.links))
-        .replace("__PROJECT_CONTENT__", project.html);
+      const body = fillTemplate(template, {
+        CANONICAL_URL: `${canonicalOrigin}/projects/${encodeURIComponent(slug)}/`,
+        PROJECT_TITLE: escapeHtml(project.title),
+        PROJECT_DESCRIPTION: escapeHtml(project.description),
+        PROJECT_PUBLISHED_META: publishedMeta,
+        PROJECT_LINKS: renderProjectLinks(project.links),
+        PROJECT_CONTENT: project.html,
+      });
       response.writeHead(200, {
         "Content-Type": mimeTypes[".html"],
         "X-Content-Type-Options": "nosniff",
@@ -556,7 +768,7 @@ const server = createServer(async (request, response) => {
         readFile(path.join(blogDirectory, "index.html"), "utf8"),
         getPosts(),
       ]);
-      const body = template.replace("__BLOG_POSTS__", renderBlogPosts(posts));
+      const body = fillTemplate(template, { BLOG_POSTS: renderBlogPosts(posts) });
       response.writeHead(200, {
         "Content-Type": mimeTypes[".html"],
         "X-Content-Type-Options": "nosniff",
@@ -573,7 +785,11 @@ const server = createServer(async (request, response) => {
   const postPageMatch = url.pathname.match(/^\/blog\/([^/]+)\/?$/);
   if (postPageMatch) {
     try {
-      const slug = decodeURIComponent(postPageMatch[1]);
+      const slug = safeDecodeURIComponent(postPageMatch[1]);
+      if (slug === null) {
+        await serveNotFound(response);
+        return;
+      }
       if (!url.pathname.endsWith("/")) {
         response.writeHead(301, {
           Location: `/blog/${encodeURIComponent(slug)}/${url.search}`,
@@ -595,13 +811,14 @@ const server = createServer(async (request, response) => {
       const publishedMeta = post.date
         ? `<meta property="article:published_time" content="${escapeHtml(post.date)}" />`
         : "";
-      const body = template
-        .replaceAll("__CANONICAL_URL__", canonicalUrl)
-        .replaceAll("__POST_TITLE__", escapeHtml(post.title))
-        .replaceAll("__POST_DESCRIPTION__", escapeHtml(post.excerpt))
-        .replace("__POST_PUBLISHED_META__", publishedMeta)
-        .replace("__POST_DATE__", dateMarkup)
-        .replace("__POST_CONTENT__", post.html);
+      const body = fillTemplate(template, {
+        CANONICAL_URL: canonicalUrl,
+        POST_TITLE: escapeHtml(post.title),
+        POST_DESCRIPTION: escapeHtml(post.excerpt),
+        POST_PUBLISHED_META: publishedMeta,
+        POST_DATE: dateMarkup,
+        POST_CONTENT: post.html,
+      });
       response.writeHead(200, {
         "Content-Type": mimeTypes[".html"],
         "X-Content-Type-Options": "nosniff",

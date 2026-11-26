@@ -22,4 +22,4 @@ I still remember that around the time we were stopping development, we threw AI 
 
 That project sparked my interest in cryptographic systems. I started reading about how these systems are built, how people attack them, and how to protect against those attacks. Really cool stuff and if you're bored (or not), go check it out.
 
-We've stopped developing the app, but the library is complete and works.
+We've stopped developing the app, but the library is complete and works (no cryptographic guarantees).
