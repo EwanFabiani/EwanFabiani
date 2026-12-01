@@ -54,16 +54,35 @@ The ephemeral keys add protection against a leak of the identity private key: at
 If we used 1 DH operation between only the identity keys and one of the two keys leaks, the attacker would be able to calculate the DH operation, and subsequently the symmetric key.
 
 Now that we know roughly how WireGuard works, let's look at the options we have for PQ-cryptography.  
-It has been pretty clear since ~2016 that the standards for PQ-encryption will be moving towards Key Encapsulation Mechanisms (KEMs).
-These algorithms lets a sender create a shared key and a ciphertext for a receiver using their public key, with the receiver being able to decrypt the same shared key from the ciphertext using their private key.
+It has been pretty clear for many years that the standards for PQ-encryption will be moving towards Key Encapsulation Mechanisms (KEMs).
+These algorithms lets a sender create a shared key and a ciphertext for a receiver using their public key, with the receiver being able to decrypt the same shared key from the ciphertext using their own private key.
+
+One of the most popular proposed solutions to make WireGuard PQ-safe comes from a paper called [Post-quantum WireGuard](https://eprint.iacr.org/2020/379). In the proposed PQ-Wireguard, DH keys are replaced with PQ-KEMs: the initiator has a static and ephemeral key, the recipient has only a static key. The key exchange works like this:
+
+1. Alice encapsulates a secret key to Bob's identity key.
+2. She sends the encapsulated ciphertext with a new one-time PQ-KEM key to Bob.
+3. Bob decapsulates the secret key and encapsulates two keys for alice: one to her static and one to Alice's ephemeral key and one to her identity key.
+4. Alice decapsulates both keys and the two peers now have shared secrets to derive a symmetric key.
+
+### A small note on replay attacks.
+
+You may have noticed two big issues with my overly simplified explanation of these algorithms.
+
+- How can Bob be sure that the sent ephemeral keys belong to Alice's identity key?
+- How do we protect Bob from replay attacks in the PQ algorithm?
+
+The first issue is due to my explanation:
+
+- Pre-Quantum: Alice actually sends the equivalent of a hash of the DH outputs between her both keys and Bob's static key. This proves that the person holding both the ephemeral and static private key wants to initiate a communication to Bob's public key.
+- PQ: Alice sends the equivalent of a hash of the secret she sent
+
+There are many tools that do that, but I'll talk about [Rosenpass](https://rosenpass.eu/), and more specifically, the paper behind the idea: [Post-quantum WireGuard](https://eprint.iacr.org/2020/379).
+It's a pretty interesting paper, it's relatively short and explains WireGuard and what needed to change to make it pq-safe.
 
 WireGuard is officially still insecure against quantum attacks, but supports "pre-shared key" (PSK) as an add-on to harden encryption.
 This PSK is then added to the key derivation function (a function that takes input and creates a fixed-length key) of the final symmetric key.
 People then install a software that has its own post-quantum secure handshake, which then adds the quantum-secure PSK.
 In practice, you run a separate tool that performs its own PQ-handshake and hands the results to WireGuard as the PSK.
-
-There are many tools that do that, but I'll talk about [Rosenpass](https://rosenpass.eu/), and more specifically, the paper behind the idea: [Post-quantum WireGuard](https://eprint.iacr.org/2020/379).
-It's a pretty interesting paper, it's relatively short and explains WireGuard and what needed to change to make it pq-safe.
 
 ## Signal's proven, but incomplete solution
 
