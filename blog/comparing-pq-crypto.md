@@ -30,7 +30,7 @@ The [algorithms proposed by Shor](https://arxiv.org/abs/quant-ph/9508027) (in 19
 Using these algorithms, discrete logarithms and integer factorization can be solved in polynomial time.
 This means that those DH operations in the key exchanges can't uphold security against future quantum computers, so they have to be reconsidered.
 
-In contrast, symmetric encryption "only" gets a quadratic speedup on quantum computers with [Grover's Algorithm](https://arxiv.org/abs/quant-ph/9605043) (i.e. solving unstructured search in $\sqrt{n}$ time, crazy stuff). While it effectively halves the security level, it doesn't break symmetric cryptography considered secure today.
+In contrast, symmetric encryption "only" gets a quadratic speedup on quantum computers with [Grover's Algorithm](https://arxiv.org/abs/quant-ph/9605043) (i.e. solving unstructured search in √n time, crazy stuff). While it effectively halves the security level, it doesn't break symmetric cryptography considered secure today.
 
 This already matters today: if an attacker manages to get a recording of a key exchange that's vulnerable to quantum computer algorithms, they could store that recording and decrypt it in years, when the hardware exists.
 Even if the exchanged data is encrypted symmetrically, that symmetric key could then be calculated from the decrypted key exchange.
@@ -63,7 +63,7 @@ It has been pretty clear for many years that the standards for PQ encryption wil
 KEMs are a form of asymmetric encryption that lets a sender create a shared key and a ciphertext for a receiver using their public key, with the receiver being able to decrypt the same shared key from the ciphertext using their private key.
 These algorithms are the simplest family of asymmetric encryption: you can't pick what to encrypt, the key size you share is set. This avoids a whole set of potential weaknesses that a cipher can have.
 
-One of the most popular proposed solutions to make WireGuard PQ-safe comes from a paper called [Post-quantum WireGuard](/papers/post-quantum-wireguard/).
+One of the most popular proposed solutions to make WireGuard PQ-safe comes from a paper called [Post-quantum WireGuard](https://eprint.iacr.org/2020/379).
 It's a pretty interesting paper. It's relatively short and explains WireGuard and what needed to change to make it PQ-safe (I recommend taking a look at it, really cool).
 In the proposed PQ-WireGuard, DH keys are replaced with PQ-KEMs: the initiator has an identity and ephemeral key, the recipient has only an identity key. The key exchange works like this:
 
