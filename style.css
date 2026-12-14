@@ -25,7 +25,6 @@
   --fg: #1d1d1b;
   --muted: #7c7c74;
   --link: #1d4ed8;
-  --mark: #fff3a8;
 }
 @media (prefers-color-scheme: dark) {
   :root {
@@ -33,7 +32,6 @@
     --fg: #dcdcd2;
     --muted: #85857b;
     --link: #93b4ff;
-    --mark: #4a4320;
   }
 }
 * {
@@ -80,7 +78,7 @@ a {
 }
 h1 {
   text-align: center;
-  font-size: 14px;
+  font-size: 16px;
   font-weight: 600;
   margin: 40px 0 4px;
 }
@@ -90,9 +88,31 @@ h1 {
   margin: 0 0 32px;
 }
 h2 {
-  font-size: 14px;
+  font-size: 15px;
   font-weight: 600;
   margin: 40px 0 8px;
+}
+h3,
+h4,
+h5,
+h6 {
+  font-weight: 600;
+}
+h3 {
+  font-size: 14px;
+  margin: 32px 0 8px;
+}
+h4 {
+  font-size: 13px;
+  margin: 24px 0 8px;
+}
+h5 {
+  font-size: 12px;
+  margin: 20px 0 8px;
+}
+h6 {
+  font-size: 11px;
+  margin: 16px 0 8px;
 }
 p {
   margin: 0 0 14px;
@@ -136,10 +156,6 @@ ul li::before {
 }
 .toc a:hover {
   color: var(--link);
-}
-.must {
-  background: var(--mark);
-  padding: 0 3px;
 }
 .ref {
   color: var(--muted);
