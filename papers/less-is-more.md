@@ -1,6 +1,6 @@
 ---
 title: LIMO: Less is More for Reasoning
-description: Proposes the idea that finetuning an LLM with less higher quality data beats more bad data.
+description: Proposes the idea that finetuning an LLM with less, higher quality data beats more bad data.
 authors: Yixin Ye, Zhen Huang, Yang Xiao, Ethan Chern, Shijie Xia, Pengfei Liu
 publication: arXiv
 year: 2025
